@@ -1,0 +1,1 @@
+Android source project; build verification pending GitHub Actions.
