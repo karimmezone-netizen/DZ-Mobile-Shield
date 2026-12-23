@@ -22,7 +22,7 @@ android {
 }
 
 dependencies {
-    implementation(project(":core"))
+    api(project(":core"))
     implementation(libs.androidx.core.ktx)
     testImplementation(libs.junit)
 }

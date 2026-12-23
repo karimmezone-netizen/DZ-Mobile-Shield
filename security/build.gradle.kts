@@ -22,8 +22,8 @@ android {
 }
 
 dependencies {
-    implementation(project(":core"))
-    implementation(project(":database"))
+    api(project(":core"))
+    api(project(":database"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.android)
     testImplementation(libs.junit)

@@ -27,8 +27,8 @@ android {
 }
 
 dependencies {
-    implementation(project(":core"))
-    implementation(project(":database"))
+    api(project(":core"))
+    api(project(":database"))
     implementation(project(":security"))
     implementation(project(":network"))
     implementation(project(":threat-intelligence"))
