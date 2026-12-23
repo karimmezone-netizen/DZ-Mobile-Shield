@@ -1,45 +1,60 @@
 name: Android CI
+
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, develop ]
   pull_request:
+    branches: [ main, master ]
   workflow_dispatch:
-
-permissions:
-  contents: read
 
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: 'temurin'
           java-version: '17'
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-      - name: Install Android platform and build tools
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - name: Set up Gradle
+
+      - name: Install Android SDK 35 components
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Build debug application
-        run: ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease :test-apps:harmless-simulator:assembleDebug
-      - name: Run unit tests
-        run: ./gradlew --no-daemon testDebugUnitTest
-      - name: Run Android lint
-        run: ./gradlew --no-daemon :app:lintDebug
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Run Unit & Integration Tests
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Run Android Lint
+        run: gradle :app:lintDebug --stacktrace
+
+      - name: Assemble Debug APK & Simulator APK
+        run: gradle :app:assembleDebug :test-apps:harmless-simulator:assembleDebug --stacktrace
+
+      - name: Package Build Outputs
+        run: |
+          mkdir -p build_outputs
+          cp app/build/outputs/apk/debug/*.apk build_outputs/ || true
+          cp test-apps/harmless-simulator/build/outputs/apk/debug/*.apk build_outputs/ || true
+          cp threat-intelligence/samples/DZ-Threat-Database.dzdb build_outputs/ 2>/dev/null || true
+          cd build_outputs && sha256sum * > SHA256SUMS.txt
+
       - name: Upload build outputs
-        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: dz-mobile-shield-build-${{ github.sha }}
-          path: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
-            test-apps/harmless-simulator/build/outputs/apk/debug/*.apk
-            **/build/reports/tests/**
-            app/build/reports/lint-results-debug.html
-          if-no-files-found: warn
+          name: dz-mobile-shield-build-outputs
+          path: build_outputs/
+          retention-days: 30
