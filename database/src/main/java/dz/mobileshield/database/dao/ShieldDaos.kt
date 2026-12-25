@@ -68,6 +68,10 @@ interface ThreatIntelDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMaliciousDomains(items: List<MaliciousDomain>)
 
+    /** A user block must never overwrite a signed-feed row for the same domain. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertCustomDomain(item: MaliciousDomain)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMaliciousIps(items: List<MaliciousIPAddress>)
 

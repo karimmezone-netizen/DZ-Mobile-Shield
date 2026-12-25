@@ -11,6 +11,7 @@ import dz.mobileshield.core.model.ScannedAppMetadata
 import dz.mobileshield.database.entity.CertificateFingerprint
 import dz.mobileshield.database.entity.MaliciousApplication
 import dz.mobileshield.database.entity.PackageFingerprint
+import dz.mobileshield.security.antistealth.AntiStealthEngine
 
 data class RiskWeightsConfig(
     val suspiciousAccessibilityWeight: Int = 20,
@@ -22,7 +23,8 @@ data class RiskWeightsConfig(
     val unknownInstallerWeight: Int = 10,
     val knownThreatIntelMatchWeight: Int = 50,
     val activeDeviceAdminWeight: Int = 15,
-    val baridiMobTargetingWeight: Int = 20
+    val baridiMobTargetingWeight: Int = 20,
+    val otpInterceptionWeight: Int = 45
 )
 
 /**
@@ -199,11 +201,22 @@ class RiskEngine(
 
         // 8. Unjustified sensitive permissions (+15 default)
         val isSideloaded = app.installerPackageName == null ||
-            app.installerPackageName !in setOf(
-                "com.android.vending",
-                "com.xiaomi.mipicks",
-                "com.xiaomi.discover"
+            app.installerPackageName !in AntiStealthEngine.TRUSTED_INSTALLERS
+
+        // SMS or notification access from an untrusted source is enough to steal OTP codes.
+        if (isSideloaded && !app.isSystemApp &&
+            (permissionProfile.hasSmsPermissions || permissionProfile.hasNotificationAccess)
+        ) {
+            indicators.add(
+                RiskIndicator(
+                    code = IndicatorCode.OTP_INTERCEPTION_CAPABILITY,
+                    title = "Can Read OTP Codes (Untrusted Source)",
+                    evidence = "App from an untrusted source holds SMS permission or notification access.",
+                    weight = weights.otpInterceptionWeight,
+                    confidence = ConfidenceLevel.MEDIUM
+                )
             )
+        }
         if (permissionProfile.dangerousCombinations.isNotEmpty() ||
             (isSideloaded && permissionProfile.sensitiveCount >= 4)
         ) {

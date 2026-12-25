@@ -31,9 +31,27 @@ class LocalDnsFilter(
         val domain = rawDomain.lowercase().trimEnd('.')
         val candidates = expandDomainSuffixes(domain)
 
-        // 1. Check User Allowlist first
+        val match = candidates.firstNotNullOfOrNull { threatIntelDao.findMaliciousDomain(it) }
         val allowlist = allowlistDao.getByType("DOMAIN").map { it.value.lowercase() }.toSet()
-        if (candidates.any { allowlist.contains(it) }) {
+        val allowlisted = candidates.any { allowlist.contains(it) }
+        // A signed-feed match anywhere in the suffix chain cannot be overridden by the user.
+        val feedMatch = candidates.firstNotNullOfOrNull { candidate ->
+            threatIntelDao.findMaliciousDomain(candidate)?.takeUnless { it.isUserCustom }
+        }
+
+        val blocking = feedMatch ?: match.takeUnless { allowlisted }
+        if (blocking != null) {
+            val decision = DnsFilterDecision(
+                domain = domain,
+                blocked = true,
+                action = if (blocking.isUserCustom) "BLOCKED_USER" else "BLOCKED_FEED",
+                reason = blocking.reason
+            )
+            if (recordLog) persistLog(decision, queryType, clientAddress)
+            return decision
+        }
+
+        if (allowlisted) {
             val decision = DnsFilterDecision(
                 domain = domain,
                 blocked = false,
@@ -42,22 +60,6 @@ class LocalDnsFilter(
             )
             if (recordLog) persistLog(decision, queryType, clientAddress)
             return decision
-        }
-
-        // 2. Check MaliciousDomain table (both signed feed & custom user blocklist)
-        for (candidate in candidates) {
-            val match = threatIntelDao.findMaliciousDomain(candidate)
-            if (match != null) {
-                val action = if (match.isUserCustom) "BLOCKED_USER" else "BLOCKED_FEED"
-                val decision = DnsFilterDecision(
-                    domain = domain,
-                    blocked = true,
-                    action = action,
-                    reason = match.reason
-                )
-                if (recordLog) persistLog(decision, queryType, clientAddress)
-                return decision
-            }
         }
 
         val allowedDecision = DnsFilterDecision(

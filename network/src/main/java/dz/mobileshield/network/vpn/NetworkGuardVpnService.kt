@@ -10,10 +10,17 @@ import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
 import androidx.core.app.NotificationCompat
 import dz.mobileshield.database.ShieldDatabase
 import dz.mobileshield.network.dns.DnsPacketCodec
 import dz.mobileshield.network.dns.LocalDnsFilter
+import dz.mobileshield.network.dns.ParsedDnsPacket
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -126,38 +133,78 @@ class NetworkGuardVpnService : VpnService() {
         val output = FileOutputStream(pfd.fileDescriptor)
         val buffer = ByteArray(32767)
 
-        while (serviceScope.isActive && vpnInterface != null) {
+        val inFlight = Semaphore(MAX_PARALLEL_QUERIES)
+        // The TUN fd is non-blocking: wait with poll() so the loop neither spins nor
+        // stays stuck in read() after Stop.
+        val pollFd = StructPollfd().apply {
+            fd = pfd.fileDescriptor
+            events = OsConstants.POLLIN.toShort()
+        }
+        val errorMask = OsConstants.POLLERR or OsConstants.POLLHUP or OsConstants.POLLNVAL
+
+        while (currentCoroutineContext().isActive) {
             val bytesRead = try {
+                if (Os.poll(arrayOf(pollFd), POLL_TIMEOUT_MS) == 0) continue
+                if (pollFd.revents.toInt() and errorMask != 0) break
                 input.read(buffer)
             } catch (_: Throwable) {
                 break
             }
-            if (bytesRead <= 0) continue
+            if (bytesRead < 0) break
+            if (bytesRead == 0) continue
 
+            // The parser copies what it needs, so the read buffer can be reused at once.
             val parsed = DnsPacketCodec.parseIpv4OrIpv6DnsQuery(buffer, bytesRead) ?: continue
-            val clientIpStr = runCatching {
-                InetAddress.getByAddress(parsed.srcIp).hostAddress ?: "local"
-            }.getOrDefault("local")
 
-            val decision = dnsFilter.evaluateDomain(
-                rawDomain = parsed.queriedDomain,
-                queryType = parsed.queryType,
-                clientAddress = clientIpStr,
-                recordLog = true
-            )
-            NetworkGuardState.recordQuery(blocked = decision.blocked)
-
-            val dnsResponseBytes = if (decision.blocked) {
-                DnsPacketCodec.buildNxDomainDnsResponse(parsed.rawDnsPayload)
-            } else {
-                forwardDnsQueryProtected(parsed.rawDnsPayload, upstreamDns)
-                    ?: DnsPacketCodec.buildServFailDnsResponse(parsed.rawDnsPayload)
+            inFlight.acquire()
+            serviceScope.launch {
+                try {
+                    handleQuery(parsed, dnsFilter, upstreamDns, output)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // One failed query must not take down the guard.
+                } finally {
+                    inFlight.release()
+                }
             }
+        }
 
-            val responsePacket = DnsPacketCodec.buildUdpResponsePacket(parsed, dnsResponseBytes)
-            synchronized(output) {
-                runCatching { output.write(responsePacket) }
-            }
+        // The tunnel broke while we still wanted it: tear down so DNS is not black-holed.
+        if (currentCoroutineContext().isActive && vpnInterface === pfd) {
+            stopVpn()
+            NetworkGuardState.setError("DNS tunnel stopped unexpectedly. Protection is OFF.")
+        }
+    }
+
+    private suspend fun handleQuery(
+        parsed: ParsedDnsPacket,
+        dnsFilter: LocalDnsFilter,
+        upstreamDns: String,
+        output: FileOutputStream
+    ) {
+        val clientIpStr = runCatching {
+            InetAddress.getByAddress(parsed.srcIp).hostAddress ?: "local"
+        }.getOrDefault("local")
+
+        val decision = dnsFilter.evaluateDomain(
+            rawDomain = parsed.queriedDomain,
+            queryType = parsed.queryType,
+            clientAddress = clientIpStr,
+            recordLog = true
+        )
+        NetworkGuardState.recordQuery(blocked = decision.blocked)
+
+        val dnsResponseBytes = if (decision.blocked) {
+            DnsPacketCodec.buildNxDomainDnsResponse(parsed.rawDnsPayload)
+        } else {
+            forwardDnsQueryProtected(parsed.rawDnsPayload, upstreamDns)
+                ?: DnsPacketCodec.buildServFailDnsResponse(parsed.rawDnsPayload)
+        }
+
+        val responsePacket = DnsPacketCodec.buildUdpResponsePacket(parsed, dnsResponseBytes)
+        synchronized(output) {
+            runCatching { output.write(responsePacket) }
         }
     }
 
@@ -268,5 +315,7 @@ class NetworkGuardVpnService : VpnService() {
 
         private const val CHANNEL_ID = "dz_shield_vpn_channel"
         private const val NOTIFICATION_ID = 4011
+        private const val MAX_PARALLEL_QUERIES = 32
+        private const val POLL_TIMEOUT_MS = 500
     }
 }

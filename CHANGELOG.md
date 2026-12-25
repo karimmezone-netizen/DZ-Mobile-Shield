@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.0-dev (not yet built or device-tested)
+
+- VPN: poll() before TUN reads, parallel DNS queries, per-query error handling, teardown if the tunnel breaks.
+- Removed package-name-only trust for BaridiMob and other "official" packages; optional certificate pins.
+- High risk for untrusted-source apps with SMS or notification access.
+- Signed-feed domain blocks can no longer be overridden by the allowlist; user blocks no longer overwrite feed rows.
+- "ccp"/"eccp" match whole words only.
+- Known gap: a feed domain that matches a user block still takes over that row (needs a schema migration).
+- Notification after a periodic scan finds high-risk apps.
+
 ## 1.0.1-dev — repository completion pass
 
 - Added the Android application module, launcher activity, application resources, app icon and VPN service manifest declaration.

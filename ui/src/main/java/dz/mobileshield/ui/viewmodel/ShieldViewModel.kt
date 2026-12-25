@@ -208,8 +208,7 @@ class ShieldViewModel(application: Application) : AndroidViewModel(application) 
         val clean = domain.trim().lowercase().trimEnd('.')
         if (clean.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
-            database.threatIntelDao().insertMaliciousDomains(
-                listOf(
+            database.threatIntelDao().insertCustomDomain(
                     MaliciousDomain(
                         domain = clean,
                         categoryCode = "USER_CUSTOM_BLOCK",
@@ -218,7 +217,6 @@ class ShieldViewModel(application: Application) : AndroidViewModel(application) 
                         isTestSample = false,
                         addedAtVersion = _state.value.dbVersion?.versionNumber ?: 1
                     )
-                )
             )
         }
     }

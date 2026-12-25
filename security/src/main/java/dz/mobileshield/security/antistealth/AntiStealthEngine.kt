@@ -9,23 +9,17 @@ import java.util.Locale
  * Detects stealth persistence, fake system update lures, Accessibility/Overlay abuse,
  * and BaridiMob / Algerian financial app impersonation indicators.
  */
-class AntiStealthEngine {
+class AntiStealthEngine(
+    /**
+     * packageName -> official signing certificate SHA-256 (lowercase hex).
+     * Empty by default: add only hashes read from a genuine, verified install.
+     * A package name alone never proves identity.
+     */
+    private val officialCertificates: Map<String, Set<String>> = emptyMap()
+) {
 
     companion object {
-        // Legitimate official package identifiers that must never be flagged as impersonators
-        val OFFICIAL_SAFE_PACKAGES = setOf(
-            "com.android.vending",
-            "com.google.android.gms",
-            "com.google.android.gsf",
-            "com.miui.securitycenter",
-            "com.xiaomi.mipicks",
-            "com.poste.baridimob",
-            "dz.poste.baridimob",
-            "dz.poste.eccp",
-            "dz.mobileshield"
-        )
-
-        private val TRUSTED_INSTALLERS = setOf(
+        val TRUSTED_INSTALLERS = setOf(
             "com.android.vending",
             "com.xiaomi.mipicks",
             "com.xiaomi.discover",
@@ -46,13 +40,14 @@ class AntiStealthEngine {
             "تحديث الأمان"
         )
 
+        // "ccp" and "eccp" are short: match them only as whole words, not inside other words.
+        private val SHORT_FINANCIAL_PATTERN = Regex("(?<![a-z])e?ccp(?![a-z])")
+
         private val FINANCIAL_IMPERSONATION_KEYWORDS = listOf(
             "baridimob",
             "baridi mob",
             "algerie poste",
             "algérie poste",
-            "ccp",
-            "eccp",
             "edahabia",
             "بريد الجزائر",
             "بريدي موب"
@@ -61,7 +56,8 @@ class AntiStealthEngine {
 
     fun inspect(app: ScannedAppMetadata): AntiStealthFinding? {
         if (app.isSystemApp && !app.isUpdatedSystemApp) return null
-        if (OFFICIAL_SAFE_PACKAGES.contains(app.packageName)) return null
+        val pinned = officialCertificates[app.packageName]
+        if (pinned != null && app.signingCertSha256List.any { it.lowercase(Locale.ROOT) in pinned }) return null
 
         val lowerName = app.appName.lowercase(Locale.ROOT)
         val lowerPkg = app.packageName.lowercase(Locale.ROOT)
@@ -106,7 +102,8 @@ class AntiStealthEngine {
 
         val matchesFinanceKeyword = FINANCIAL_IMPERSONATION_KEYWORDS.any { kw ->
             lowerName.contains(kw) || lowerPkg.contains(kw.replace(" ", ""))
-        }
+        } || SHORT_FINANCIAL_PATTERN.containsMatchIn(lowerName) ||
+            SHORT_FINANCIAL_PATTERN.containsMatchIn(lowerPkg)
         val baridiMobImpersonationOrTargeting = (matchesFinanceKeyword && isSideloaded) ||
             (suspiciousAccessibility && overlayCapable && isSideloaded)
 

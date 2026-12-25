@@ -1,3 +1,6 @@
 <resources>
     <string name="app_name">درع الجزائر للهاتف</string>
+<string name="alert_channel">تنبيهات الأمان</string>
+<string name="alert_title">تحذير أمني</string>
+<string name="alert_text">تطبيقات عالية الخطورة: %1$d. اضغط للمراجعة.</string>
 </resources>

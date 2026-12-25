@@ -1,26 +1,16 @@
-# Gradle / Android build outputs
-.gradle/
-**/build/
-local.properties
-
-# IDE files
-.idea/
 *.iml
+.gradle
+/local.properties
+/.idea/
 .DS_Store
-
-# Signing material and secrets
+/build
+/*/build
+/captures
+.externalNativeBuild
+.cxx
 *.jks
 *.keystore
-*.pem
+*.b64
 *.p12
-*.pfx
-.env
-.env.*
-
-# Generated packages / reports
-*.apk
-*.aab
-*.hprof
-*.log
-__pycache__/
-*.py[cod]
+*.pem
+*private*key*
